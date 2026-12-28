@@ -100,16 +100,44 @@ fn run(dir: &Path, at: Doors, code: &str, report: &impl Fn(Step)) -> Result<(), 
     report(Step::Working("Kuruluyor. Telefonda bir soru çıkarsa onayla…"));
     let apk = dir.join("kontrol.apk");
     let r = adb(dir, &["-s", &phone, "install", "-r", &apk.to_string_lossy()], 180);
-    if r.contains("Success") { adb(dir, &["-s", &phone, "shell", "am", "start", "-n", &format!("{APP}/.MainActivity")], 10); }
+    if r.contains("Success") { allow(dir, &phone); adb(dir, &["-s", &phone, "shell", "am", "start", "-n", &format!("{APP}/.MainActivity")], 10); }
     // Closed whether or not it worked. The link drops at once, so there is no answer to check.
     adb(dir, &["-s", &phone, "shell", "settings", "put", "global", "adb_wifi_enabled", "0"], 5);
     if r.contains("Success") { Ok(()) } else { Err(format!("Telefon kurulumu kabul etmedi: {}", r.lines().last().unwrap_or("yanıt yok"))) }
+}
+
+const SERVICE: &str = "com.tkshare.app/com.tkshare.app.ControlService";
+
+/// The code typed here was the owner's yes to control, so the permission is switched on too. Other apps' services stay.
+fn allow(dir: &Path, phone: &str) {
+    let shell = |args: &[&str]| adb(dir, &[&["-s", phone, "shell", "settings"], args].concat(), 10);
+    let now = shell(&["get", "secure", "enabled_accessibility_services"]);
+    if let Some(all) = with_ours(&now) {
+        shell(&["put", "secure", "enabled_accessibility_services", &all]);
+        shell(&["put", "secure", "accessibility_enabled", "1"]);
+    }
+}
+/// None when the answer is not a list of services: better no permission than somebody else's lost.
+fn with_ours(now: &str) -> Option<String> {
+    let list: Vec<&str> = match now.trim() { "" | "null" => vec![], s => s.split(':').collect() };
+    if list.iter().any(|s| !s.contains('/') || !s.chars().all(|c| c.is_ascii_alphanumeric() || "._/$".contains(c))) { return None }
+    let short = |s: &&&str| **s != SERVICE && **s != "com.tkshare.app/.ControlService";
+    Some(list.iter().filter(short).copied().chain([SERVICE]).collect::<Vec<_>>().join(":"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     const LIST: &str = "List of discovered mdns services\nadb-A\t_adb-tls-connect._tcp\t192.168.1.9:40001\nadb-B\t_adb-tls-connect._tcp\t192.168.1.20:37001\nadb-B\t_adb-tls-pairing._tcp\t192.168.1.20:41234\nadb-B\t_adb-tls-pairing._tcp\t192.168.1.20:41234\nadb-C\t_adb-tls-pairing._tcp\t10.0.2.16:35945\n";
+    #[test]
+    fn switching_control_on_keeps_other_services() {
+        assert_eq!(with_ours("null").unwrap(), SERVICE);
+        assert_eq!(with_ours("").unwrap(), SERVICE);
+        assert_eq!(with_ours("a.b/.C:x.y/x.y.Z$W\r\n").unwrap(), format!("a.b/.C:x.y/x.y.Z$W:{SERVICE}"));
+        assert_eq!(with_ours(&format!("{SERVICE}:a.b/.C")).unwrap(), format!("a.b/.C:{SERVICE}"));
+        assert_eq!(with_ours("error: device offline"), None);
+        assert_eq!(with_ours("a/b;reboot"), None);
+    }
     #[test]
     fn reads_the_announcements() {
         let all = doors(LIST, None);

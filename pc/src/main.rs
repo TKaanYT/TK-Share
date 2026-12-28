@@ -2,6 +2,7 @@
 mod addon;
 mod app;
 mod paint;
+mod sound;
 mod store;
 mod video;
 

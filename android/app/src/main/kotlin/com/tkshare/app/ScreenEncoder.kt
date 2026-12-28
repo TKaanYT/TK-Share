@@ -67,7 +67,8 @@ class ScreenEncoder(
         setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
         setInteger(MediaFormat.KEY_FRAME_RATE, 60)
         setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, 60f)
-        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10)
+        // Full pictures are big and only cause a hiccup on weak Wi-Fi; nothing is lost on the way, so they are sent on request.
+        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3600)
         setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
         setInteger(MediaFormat.KEY_LATENCY, 1)
         setInteger(MediaFormat.KEY_PRIORITY, 0)

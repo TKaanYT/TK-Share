@@ -16,6 +16,8 @@ object Protocol {
     const val PONG = 0x05
     const val BYE = 0x06
     const val DOORS = 0x07 // ports of wireless debugging: pairing, connecting (two bytes each, 0 = not open)
+    const val SOUND_CONFIG = 0x08 // AAC, 48 kHz, stereo: the decoder's setup bytes
+    const val SOUND_FRAME = 0x09 // one AAC frame; empty = silence from here
 
     // pc -> phone
     const val TOUCH = 0x12
@@ -25,4 +27,5 @@ object Protocol {
     const val PING = 0x16
     const val KEYFRAME = 0x17
     const val SETUP = 0x18 // 1 = the control setup page is open, 0 = closed
+    const val SOUND = 0x19 // 1 = send what the phone plays, 0 = stop
 }

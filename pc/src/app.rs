@@ -2,6 +2,7 @@
 use crate::addon::{self, Doors, Step};
 use crate::paint::*;
 use crate::store::{Phone, Store};
+use crate::sound::Sound;
 use crate::video::{Screen, fit};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -48,13 +49,14 @@ impl Mailbox {
 #[derive(Clone, Copy, PartialEq)]
 enum Field { Address, Code, PairAt, ConnectAt }
 #[derive(Clone, Copy, PartialEq)]
-enum Action { NewCode, AskForget, Forget, Keep, Help, Type(Field), Connect, Key(u8), Fullscreen, Setup, Install, CloseSetup }
+enum Action { Mute, NewCode, AskForget, Forget, Keep, Help, Type(Field), Connect, Key(u8), Fullscreen, Setup, Install, CloseSetup }
 
 /// What the phone says about touching it from here.
 #[derive(Clone, Copy, PartialEq)]
 enum Control { On, NotInstalled, NoPermission, Off }
 
-struct Live { name: String, address: String, code: String, rtt: Option<Duration>, control: Option<Control>, picture: (u32, u32) }
+struct Live { name: String, address: String, code: String, rtt: Option<Duration>, control: Option<Control>, picture: (u32, u32), /// The phone is ready to send its sound.
+    sound: bool, asked: Instant }
 
 /// The page that adds control to the phone app.
 struct Setup {
@@ -78,6 +80,7 @@ struct App {
     painter: Painter,
     mail: Mailbox,
     store: Store,
+    log: Log,
     pc_fp: Key,
     pc_name: String,
     offer: Option<(Offer, Instant)>,
@@ -111,6 +114,19 @@ struct App {
     windowed: Option<(WINDOWPLACEMENT, i32)>,
     /// Fullscreen only: the bar is visible until this moment.
     peek: Option<Instant>,
+}
+
+/// "--log <file>": how evenly picture and sound arrive, once a second. Off otherwise.
+#[derive(Clone)]
+struct Log(Option<PathBuf>);
+impl Log {
+    fn add(&self, line: &str) {
+        let Some(p) = &self.0 else { return };
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+            let _ = std::io::Write::write_all(&mut f, format!("{:.2} {line}\n", t.as_secs_f64()).as_bytes());
+        }
+    }
 }
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
@@ -159,6 +175,7 @@ pub fn run() -> Result<()> {
         let store = Store::open(dir)?;
         let mut app = App {
             hwnd, stage, painter: Painter::new()?, mail: Mailbox { hwnd: hwnd.0 as isize, notes: Default::default() },
+            log: Log(args.iter().position(|a| a == "--log").and_then(|i| args.get(i + 1)).map(PathBuf::from)),
             pc_fp: store.identity.fingerprint(), pc_name: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into()), store,
             offer: None, round: 0, discovery: None, session: None, screen: None, live: None, manual: false, host: None, notice: None,
             hits: vec![], hover: None, down: None, focus: None, ring: false, help: false, asking: false, texts: Default::default(), scroll: 0.0, reveal: false, tick: 0,
@@ -220,13 +237,26 @@ impl App {
         let stage = self.stage.0 as isize;
         let held: Arc<Mutex<Option<Session>>> = Default::default();
         let own = held.clone();
+        // Made with the first sound, so a silent phone costs nothing.
+        let sound: Mutex<Option<Sound>> = Default::default();
+        let log = self.log.clone();
         let session = Session::connect(Config { address, identity: self.store.identity.clone(), secret, phone_fp, name: self.pc_name.clone() }, move |e| {
+            let play = |f: &dyn Fn(&Sound)| {
+                let log = log.clone();
+                f(sound.lock().unwrap().get_or_insert_with(|| Sound::start(move |held, gaps, loud| log.add(&format!("sound reserve {:.0} ms, gaps {gaps}, loudest {loud:.3}", held * 1000.0)))));
+            };
+            let e = match e {
+                Event::Message(SOUND_CONFIG, b) => return play(&|s| s.config(b.clone())),
+                Event::Message(SOUND_FRAME, b) => return play(&|s| s.frame(b.clone())),
+                e => e,
+            };
             let mut line = line.lock().unwrap();
             match e {
                 Event::Ready { .. } => {
                     let s = own.lock().unwrap().clone().unwrap();
-                    let (key, bad) = (s.clone(), mail.clone());
-                    let screen = Screen::start(HWND(stage as _), move || key.send(KEYFRAME, &[]), move |m| bad.post(Note::VideoFailed(round, m)));
+                    let (key, bad, log) = (s.clone(), mail.clone(), log.clone());
+                    let screen = Screen::start(HWND(stage as _), move || key.send(KEYFRAME, &[]),
+                        move |n, gap| log.add(&format!("picture {n} shown, longest gap {} ms", gap.as_millis())), move |m| bad.post(Note::VideoFailed(round, m)));
                     mail.post(Note::Screen(round, screen.clone()));
                     *line = Some((s, screen));
                 }
@@ -264,6 +294,7 @@ impl App {
             }
             Note::Doors(v, d) if v == self.visit => {
                 if let Some(s) = &mut self.setup { s.doors = d }
+                self.install_when_ready();
                 self.refresh();
             }
             Note::Step(v, step) if v == self.visit => {
@@ -282,11 +313,14 @@ impl App {
                 self.notice = None;
                 let host = self.host;
                 let secret = self.offer.take().map(|(o, _)| o.secret).or(self.store.phone.as_ref().map(|p| p.secret)).unwrap();
-                self.store.phone = Some(Phone { name: name.clone(), host, fp, secret });
+                let (muted, declined) = self.store.phone.as_ref().map_or((false, false), |p| (p.muted, p.declined && p.fp == fp));
+                // Control is in and the phone is back: show its screen.
+                if self.setup.as_ref().is_some_and(|s| matches!(s.step, Step::Done)) { self.close_setup() }
+                self.store.phone = Some(Phone { name: name.clone(), host, fp, secret, muted, declined });
                 if let Err(e) = self.store.save() { self.notice = Some(e.message()) }
                 self.live = Some(Live {
                     name, address: host.map(|h| h.to_string()).unwrap_or_default(), code: verify_code(&self.pc_fp, &fp),
-                    rtt: None, control: None, picture: (9, 16),
+                    rtt: None, control: None, picture: (9, 16), sound: false, asked: Instant::now(),
                 });
                 unsafe {
                     SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED);
@@ -300,7 +334,11 @@ impl App {
                 let state = match (b.first(), b.get(1)) {
                     (Some(1), _) => Control::On, (_, Some(0)) => Control::NotInstalled, (_, Some(2)) => Control::Off, _ => Control::NoPermission,
                 };
-                if let Some(l) = &mut self.live { l.control = Some(state) }
+                if let Some(l) = &mut self.live { l.control = Some(state); l.sound = b.get(2) == Some(&1) }
+                self.ask_sound();
+                // A phone without control gets it on the way in; saying no once is enough.
+                if state == Control::NotInstalled && self.setup.is_none() && self.store.phone.as_ref().is_some_and(|p| !p.declined) { self.open_setup() }
+                if state == Control::On { self.decline(false) }
                 self.refresh();
             }
             Event::Message(DOORS, b) if b.len() >= 4 => {
@@ -310,10 +348,19 @@ impl App {
                 };
                 let told = Doors { pair: at(0), connect: at(2) };
                 if let Some(s) = &mut self.setup { s.told = told }
+                self.install_when_ready();
                 self.refresh();
             }
             Event::Message(..) => {}
-            Event::Rtt(d) => { if let Some(l) = &mut self.live { l.rtt = Some(d) } self.refresh() }
+            Event::Rtt(d) => if let Some(l) = &mut self.live {
+                // Measured ten times a second; the number shown moves calmly.
+                l.rtt = Some(l.rtt.map_or(d, |r| (r * 9 + d) / 10));
+                if l.asked.elapsed() > Duration::from_secs(1) {
+                    l.asked = Instant::now();
+                    self.log.add(&format!("round trip {} ms", l.rtt.unwrap_or_default().as_millis()));
+                    self.refresh()
+                }
+            },
             Event::End(end) => {
                 let was_live = self.live.is_some();
                 let notice = match end {
@@ -330,6 +377,12 @@ impl App {
                 self.search();
             }
         }
+    }
+
+    fn muted(&self) -> bool { self.store.phone.as_ref().is_some_and(|p| p.muted) }
+    /// Muted here means not sent at all, which spares the Wi-Fi.
+    fn ask_sound(&self) {
+        if self.live.as_ref().is_some_and(|l| l.sound) && let Some(s) = &self.session { s.send(SOUND, &[!self.muted() as u8]) }
     }
 
     /// Back to the start screen, everything about the connection released.
@@ -352,6 +405,11 @@ impl App {
 
     fn act(&mut self, a: Action) {
         match a {
+            Action::Mute => {
+                if let Some(p) = &mut self.store.phone { p.muted = !p.muted }
+                let _ = self.store.save();
+                self.ask_sound();
+            }
             Action::NewCode => { self.notice = None; self.new_offer() }
             Action::Help => { self.help = !self.help; self.focus = self.help.then_some(Action::Type(Field::Address)); self.reveal = true }
             Action::Type(_) => self.focus = Some(a),
@@ -370,13 +428,24 @@ impl App {
             Action::Forget => self.forget(),
             Action::Setup => self.open_setup(),
             Action::Install => self.install(),
-            Action::CloseSetup => self.close_setup(),
+            Action::CloseSetup => {
+                if self.setup.as_ref().is_some_and(|s| matches!(s.step, Step::Ready | Step::Failed(_))) { self.decline(true) }
+                self.close_setup()
+            }
         }
         self.refresh();
     }
 
     // --- adding control to the phone app ---
 
+    fn decline(&mut self, no: bool) {
+        if let Some(p) = self.store.phone.as_mut().filter(|p| p.declined != no) { p.declined = no; let _ = self.store.save(); }
+    }
+    /// The code is complete and the phone found: nothing left to press.
+    fn install_when_ready(&mut self) {
+        let Some(s) = &self.setup else { return };
+        if self.texts[Field::Code as usize].len() == 6 && !matches!(s.step, Step::Working(_) | Step::Done) && !s.found().pair.is_empty() { self.install() }
+    }
     fn open_setup(&mut self) {
         let Some(dir) = addon::folder() else { return };
         if self.windowed.is_some() { self.fullscreen() }
@@ -534,7 +603,7 @@ impl App {
                 None => return false,
             },
             VK_SPACE => match self.focus { Some(Action::Type(_)) | None => return false, Some(a) => self.act(a) },
-            VK_ESCAPE => if self.asking { self.asking = false } else { self.close_setup() },
+            VK_ESCAPE => if self.asking { self.asking = false } else if self.setup.is_some() { self.act(Action::CloseSetup) },
             _ => return false,
         }
         self.refresh();
@@ -552,6 +621,7 @@ impl App {
                 _ => t.extend(char::from_u32(unit as u32).filter(fits)),
             }
             t.truncate(if f == Field::Code { 6 } else { 21 });
+            if f == Field::Code { self.install_when_ready() }
             return self.refresh();
         }
         match unit {
@@ -826,17 +896,16 @@ impl App {
         let mut y = top;
         if let Step::Done = step {
             y += self.painter.text("Kontrol kuruldu", Font::Title, LIGHT, x, y, width) + 14.0;
-            y += self.painter.text("Son izni telefonda sen verirsin:", Font::Body, QUIET, x, y, width) + 14.0;
-            y = self.steps(&["TK Share'de \"Kontrol iznini aç\"a dokun.", "Listeden TK Share'i seç ve aç.", "Uygulamaya dön, \"Paylaşımı başlat\"a dokun."], x, y, width) + 4.0;
+            y += self.painter.text("Telefonda \"Paylaşımı başlat\"a dokun. Bundan sonra her bağlantıda kontrol kendiliğinden açık olur. İstersen telefondaki uygulamadan kapatırsın.", Font::Body, LIGHT, x, y, width) + 14.0;
             y += self.painter.text("Kablosuz hata ayıklama kapatıldı. Telefonda da kapalı göründüğüne bir kez bak.", Font::Small, QUIET, x, y, width) + 20.0;
             self.button(x, y, "Tamam", Action::CloseSetup, INK);
             return y + 40.0;
         }
         y += self.painter.text("Bilgisayardan kontrolü kur", Font::Title, LIGHT, x, y, width) + 6.0;
-        y += self.painter.text("Bir kez yapılır, izni telefondan sen verirsin. Android 11 veya üstü gerekir. Ev ağında yap.", Font::Small, QUIET, x, y, width) + 18.0;
+        y += self.painter.text("Bir kez yapılır. Telefondaki kodu yazarak bu bilgisayarın telefonu kullanmasına izin verirsin. Android 11 veya üstü gerekir. Ev ağında yap.", Font::Small, QUIET, x, y, width) + 18.0;
         y = self.steps(&["Telefonda Ayarlar > Telefon hakkında > \"Yapım numarası\"na 7 kez dokun.",
             "Ayarlarda \"Kablosuz hata ayıklama\"yı ara, aç ve içine gir.",
-            "\"Eşleme kodu ile cihaz eşle\"ye dokun. Çıkan kodu buraya yaz, pencereyi kapatma."], x, y, width) + 8.0;
+            "\"Eşleme kodu ile cihaz eşle\"ye dokun. Çıkan kodu buraya yaz, gerisi kendiliğinden olur. Pencereyi kapatma."], x, y, width) + 8.0;
         if let Step::Working(what) = step {
             for i in 0..3 { self.painter.dot(x + 5.0 + i as f32 * 14.0, y + 10.0, 4.0, if self.tick % 3 == i { BLUE } else { EDGE }) }
             return y + self.painter.text(what, Font::Body, LIGHT, x + 48.0, y, width - 48.0);
@@ -856,27 +925,37 @@ impl App {
         if let Step::Failed(e) = &step { y = self.banner(e, AMBER, x, y, width) + 12.0 }
         y += 4.0;
         let next = self.button(x, y, "Kur", Action::Install, INK) + 10.0;
-        self.button(next, y, "Vazgeç", Action::CloseSetup, LIGHT);
+        self.button(next, y, "Yalnızca izle", Action::CloseSetup, LIGHT);
         y + 40.0
     }
 
     fn paint_live(&mut self, w: f32, h: f32) {
         let l = self.live.as_ref().unwrap();
-        let control = l.control;
+        let (control, sound) = (l.control, l.sound);
+        let speaker = if self.muted() { ("\u{E74F}", "Ses kapalı", Action::Mute) } else { ("\u{E767}", "Ses açık", Action::Mute) };
+        // Right of the code, where there is a header; in the bar otherwise.
+        let edge = if sound { w - 40.0 } else { w };
         if self.windowed.is_none() {
             let p = &self.painter;
             p.dot(19.0, HEADER / 2.0, 4.5, GREEN);
             // The words only where there is room for them.
             let label = if w >= 560.0 { "Güvenlik kodu" } else { "Kod" };
             let (cw, lw) = (p.measure(&l.code, Font::Mono, 400.0).0, p.measure(label, Font::Small, 400.0).0);
-            p.text(&l.code, Font::Mono, LIGHT, w - cw - 14.0, 13.0, cw + 4.0);
-            p.text(label, Font::Small, QUIET, w - cw - lw - 22.0, 13.0, lw + 4.0);
-            let end = w - cw - lw - 38.0;
+            p.text(&l.code, Font::Mono, LIGHT, edge - cw - 14.0, 13.0, cw + 4.0);
+            p.text(label, Font::Small, QUIET, edge - cw - lw - 22.0, 13.0, lw + 4.0);
+            let end = edge - cw - lw - 38.0;
             let x = 32.0 + p.line(&l.name, Font::Strong, LIGHT, 32.0, 11.0, end - 32.0) + 12.0;
             let ms = l.rtt.map(|r| format!("{} ms", (r.as_secs_f32() * 1000.0).round().max(1.0))).unwrap_or_default();
             let detail = format!("{}   {ms}", l.address);
             let fits = |s: &str| x + p.measure(s, Font::Small, 1000.0).0 < end;
             if let Some(s) = [detail.trim_end(), &ms].into_iter().find(|s| fits(s)) { p.text(s, Font::Small, QUIET, x, 13.0, 1000.0); }
+            if sound {
+                let r = rect(w - 44.0, 4.0, 38.0, HEADER - 8.0);
+                let fill = if self.down == Some(Action::Mute) { Some(EDGE) } else if self.hover == Some(Action::Mute) { Some(HOVER) } else { None };
+                if let Some(c) = fill { self.painter.fill(r, 9.0, c) }
+                self.painter.centered(speaker.0, Font::Icon, if self.muted() { QUIET } else { BLUE }, r);
+                self.hits.push((r, Action::Mute));
+            }
         } else if self.peek.is_none() { return }
 
         let top = h - FOOTER;
@@ -884,6 +963,7 @@ impl App {
         if control == Some(Control::On) {
             let keys = [("\u{E72B}", "Geri", Action::Key(1)), ("\u{E80F}", "Ana ekran", Action::Key(2)), ("\u{E71A}", "Görevler", Action::Key(3)),
                 ("\u{EA8F}", "Bildirim", Action::Key(14)), ("\u{E993}", "Ses −", Action::Key(5)), ("\u{E995}", "Ses +", Action::Key(4)), full];
+            let keys = keys.into_iter().chain((sound && self.windowed.is_some()).then_some(speaker)).collect::<Vec<_>>();
             let each = ((w - 12.0) / keys.len() as f32).min(84.0);
             let mut x = (w - each * keys.len() as f32) / 2.0;
             for k in keys { self.bar_key(x, top, each, k); x += each }

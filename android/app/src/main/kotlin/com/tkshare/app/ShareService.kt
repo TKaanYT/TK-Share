@@ -19,6 +19,8 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.Process
+import android.os.SystemClock
 import android.view.Display
 import com.tkshare.app.core.DiscoveryResponder
 import com.tkshare.app.core.Message
@@ -31,7 +33,7 @@ import java.nio.ByteBuffer
 
 /** Owns the shared screen: runs only between "start" and "stop", always with a visible notification. */
 class ShareService : Service(), PhoneServer.Listener {
-    private val worker = HandlerThread("share").apply { start() }
+    private val worker = HandlerThread("share", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler by lazy { Handler(worker.looper) }
     private lateinit var store: Store
     private lateinit var pairing: Pairing
@@ -42,6 +44,9 @@ class ShareService : Service(), PhoneServer.Listener {
     private var discovery: DiscoveryResponder? = null
     private var session: Session? = null
     private var wireless: WirelessInstall? = null
+    private var sound: PhoneSound? = null
+    private var soundWanted = false
+    private var lastCut = 0L
     private var size = Point()
     private var bitrate = MIN_BITRATE
     /** How many of the largest picture sizes this phone's encoder turned out not to manage. */
@@ -49,12 +54,16 @@ class ShareService : Service(), PhoneServer.Listener {
     private var stopping = false
 
     private val displays by lazy { getSystemService(DisplayManager::class.java) }
-    private val multicast by lazy { getSystemService(WifiManager::class.java).createMulticastLock("ty:discovery") }
+    private val multicast by lazy { getSystemService(WifiManager::class.java).createMulticastLock("tk-share:discovery") }
+    // Low latency counts only while this app is in front, which it rarely is while mirroring; high performance
+    // keeps Wi-Fi from dozing behind other apps too. Without it packets wait up to a second.
     @Suppress("DEPRECATION")
-    private val fastWifi by lazy { getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "ty:stream") }
+    private val fastWifi by lazy { getSystemService(WifiManager::class.java).run {
+        listOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF, WifiManager.WIFI_MODE_FULL_LOW_LATENCY).map { createWifiLock(it, "tk-share:stream$it") }
+    } }
     // The screen has to stay on while mirrored; no window of ours is in front to ask for that.
     @Suppress("DEPRECATION")
-    private val awake by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "ty:screen") }
+    private val awake by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "tk-share:screen") }
 
     private val rotation = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) = Unit
@@ -66,7 +75,7 @@ class ShareService : Service(), PhoneServer.Listener {
     private val idle = Runnable { stop(getString(R.string.stopped_idle)) }
     private val improve = object : Runnable {
         override fun run() {
-            bitrate = (bitrate * 1.2).toInt().coerceAtMost(topBitrate())
+            bitrate = (bitrate * 1.15).toInt().coerceAtMost(topBitrate())
             encoder?.setBitrate(bitrate)
             handler.postDelayed(this, 5000)
         }
@@ -120,10 +129,8 @@ class ShareService : Service(), PhoneServer.Listener {
         this.session = session
         handler.removeCallbacks(idle)
         bitrate = topBitrate() * 6 / 10
-        session.onCongested = { handler.post {
-            bitrate = (bitrate * 0.6).toInt().coerceAtLeast(MIN_BITRATE)
-            encoder?.setBitrate(bitrate); freshPicture()
-        } }
+        soundWanted = false
+        session.onCongested = { lost -> handler.post { if (this.session === session) congested(lost) } }
         val address = session.address.hostAddress ?: "?"
         store.logConnection(address)
         AppState.edit { it.copy(connection = Connection(pairing.pcName, address, System.currentTimeMillis())) }
@@ -131,7 +138,7 @@ class ShareService : Service(), PhoneServer.Listener {
         notes().notify(NOTE_ALERT, Notification.Builder(this, CHANNEL_ALERT)
             .setSmallIcon(R.drawable.ic_notify).setContentTitle(getString(R.string.note_connected, pairing.pcName))
             .setContentText(address).setTimeoutAfter(5000).setContentIntent(openApp()).build())
-        runCatching { fastWifi.acquire() }
+        fastWifi.forEach { runCatching { it.acquire() } }
         awake.acquire(12 * 60 * 60 * 1000L)
         sendStatus()
         startEncoder()
@@ -143,9 +150,10 @@ class ShareService : Service(), PhoneServer.Listener {
         this.session = null
         ControlService.release()
         watchWireless(false)
+        stopSound()
         stopEncoder()
         handler.removeCallbacks(improve)
-        if (fastWifi.isHeld) fastWifi.release()
+        freeWifi()
         if (awake.isHeld) awake.release()
         AppState.edit { it.copy(connection = null, address = localAddress(this)) }
         if (!stopping) { notes().notify(NOTE_ONGOING, ongoing(null)); handler.postDelayed(idle, IDLE_MS) }
@@ -157,6 +165,7 @@ class ShareService : Service(), PhoneServer.Listener {
         when (message.type) {
             Protocol.KEYFRAME -> handler.post { if (this.session === session) { session.restartVideo(); freshPicture() } }
             Protocol.SETUP -> handler.post { if (this.session === session) watchWireless(message.body.firstOrNull()?.toInt() == 1) }
+            Protocol.SOUND -> handler.post { if (this.session === session) { soundWanted = message.body.firstOrNull()?.toInt() == 1; updateSound() } }
             Protocol.TOUCH, Protocol.TEXT, Protocol.KEY, Protocol.SCROLL ->
                 if (store.allowControl) ControlService.perform(message)
         }
@@ -175,8 +184,34 @@ class ShareService : Service(), PhoneServer.Listener {
         val control = store.allowControl && AppState.controlService.value
         // The second byte tells the PC why there is no control, so it can say what to do.
         val why = if (!ControlService.AVAILABLE) 0 else if (!store.allowControl) 2 else 1
-        session?.send(Protocol.STATUS, byteArrayOf(if (control) 1 else 0, why.toByte()))
+        session?.send(Protocol.STATUS, byteArrayOf(if (control) 1 else 0, why.toByte(), if (soundAllowed()) 1 else 0))
     }
+
+    private fun congested(lost: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (lost || now - lastCut > 1000) {
+            lastCut = now
+            bitrate = (bitrate * 0.7).toInt().coerceAtLeast(MIN_BITRATE)
+            encoder?.setBitrate(bitrate)
+            handler.removeCallbacks(improve); handler.postDelayed(improve, 8000)
+        }
+        if (lost) freshPicture()
+    }
+
+    private fun freeWifi() = fastWifi.forEach { if (it.isHeld) it.release() }
+
+    // --- sound ---
+
+    private fun soundAllowed() = store.shareSound && PhoneSound.allowed(this)
+
+    private fun updateSound() {
+        val s = session
+        val p = projection
+        if (s == null || p == null || !soundWanted || !soundAllowed()) return stopSound()
+        if (sound == null) sound = runCatching { PhoneSound(p, { s.send(Protocol.SOUND_CONFIG, it) }, s::sendSound) }.getOrNull()
+    }
+
+    private fun stopSound() { sound?.stop(); sound = null }
 
     /** Some encoders ignore or delay a request for a full picture; a new one always starts with it. */
     private fun freshPicture() {
@@ -217,7 +252,7 @@ class ShareService : Service(), PhoneServer.Listener {
         val failed = Runnable { if (session === s && encoder === e) { if (e?.works != true) tooBig++; startEncoder() } }
         e = ScreenEncoder(w, h, handler, bitrate,
             onConfig = { cw, ch, csd ->
-                s.send(Protocol.VIDEO_CONFIG, ByteBuffer.allocate(4 + csd.size).putShort(cw.toShort()).putShort(ch.toShort()).put(csd).array())
+                s.sendVideoConfig(ByteBuffer.allocate(4 + csd.size).putShort(cw.toShort()).putShort(ch.toShort()).put(csd).array())
             },
             onFrame = s::sendFrame,
             onFailed = { handler.post(failed) })
@@ -241,11 +276,12 @@ class ShareService : Service(), PhoneServer.Listener {
         server?.stop()
         ControlService.release()
         watchWireless(false)
+        stopSound()
         stopEncoder()
         display?.release()
         projection?.stop()
         displays.unregisterDisplayListener(rotation)
-        for (release in listOf({ if (multicast.isHeld) multicast.release() }, { if (fastWifi.isHeld) fastWifi.release() },
+        for (release in listOf({ if (multicast.isHeld) multicast.release() }, ::freeWifi,
             { if (awake.isHeld) awake.release() })) runCatching(release)
         AppState.edit { ShareState(error = reason) }
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -291,7 +327,7 @@ class ShareService : Service(), PhoneServer.Listener {
         fun start(context: Context, consent: Intent) =
             context.startForegroundService(Intent(context, ShareService::class.java).putExtra(EXTRA_CONSENT, consent))
         fun stop() { instance?.run { handler.post { stop(null) } } }
-        fun controlChanged() { instance?.run { handler.post { sendStatus() } } }
+        fun settingsChanged() { instance?.run { handler.post { sendStatus(); updateSound() } } }
     }
 }
 

@@ -27,13 +27,13 @@ class ControlService : AccessibilityService() {
     private var wheel: Point? = null
     private val liftWheel = Runnable { wheel = null; finger.up() }
 
-    override fun onServiceConnected() { instance = this; AppState.controlService.value = true; ShareService.controlChanged() }
+    override fun onServiceConnected() { instance = this; AppState.controlService.value = true; ShareService.settingsChanged() }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit
     override fun onDestroy() {
         instance = null
         AppState.controlService.value = false
-        ShareService.controlChanged()
+        ShareService.settingsChanged()
         super.onDestroy()
     }
 

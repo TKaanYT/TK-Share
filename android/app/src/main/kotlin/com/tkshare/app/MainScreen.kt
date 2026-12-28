@@ -25,13 +25,13 @@ import kotlinx.coroutines.delay
 
 class ScreenModel(
     val pcName: String?, val code: String?, val share: ShareState,
-    val allowControl: Boolean, val controlService: Boolean,
+    val allowControl: Boolean, val controlService: Boolean, val shareSound: Boolean,
     val history: List<Pair<Long, String>>, val scannedName: String?, val badCode: Boolean,
 )
 
 interface ScreenActions {
     fun scan(); fun acceptScan(); fun rejectScan(); fun start(); fun stop(); fun forget()
-    fun setControl(on: Boolean); fun openControlSettings(); fun openAppInfo()
+    fun setControl(on: Boolean); fun setSound(on: Boolean); fun openControlSettings(); fun openAppInfo()
 }
 
 private val Green = Color(0xFF2FBF71)
@@ -54,6 +54,7 @@ fun MainScreen(m: ScreenModel, a: ScreenActions) = MaterialTheme(if (isSystemInD
         Column(Modifier.widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(stringResource(R.string.app_name), Modifier.padding(horizontal = 4.dp), fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
             StatusCard(m, a)
+            if (m.pcName != null) SoundCard(m, a)
             if (m.pcName != null) ControlCard(m, a)
             if (m.history.isNotEmpty()) HistoryCard(m)
             if (m.pcName != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -146,6 +147,15 @@ private fun elapsed(since: Long): String {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(since) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     return DateUtils.formatElapsedTime(maxOf(0, now - since) / 1000)
+}
+
+@Composable
+private fun SoundCard(m: ScreenModel, a: ScreenActions) = Panel {
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Text(stringResource(R.string.sound_title), fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        Switch(m.shareSound, a::setSound)
+    }
+    Quiet(stringResource(if (m.shareSound) R.string.sound_on else R.string.sound_off))
 }
 
 @Composable

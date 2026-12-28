@@ -35,6 +35,11 @@
     <string name="bad_code_title">Bu kod bize ait değil</string>
     <string name="bad_code_text">Bilgisayardaki TK Share penceresinde görünen QR kodu tara.</string>
 
+    <string name="sound_title">Telefonun sesi</string>
+    <string name="sound_on">Müzik, video ve oyun sesi bilgisayarda da duyulur. Mikrofon ve aramalar gönderilmez.</string>
+    <string name="sound_settings">İzinler &gt; Mikrofon\'u aç, sonra bu anahtara yeniden dokun.</string>
+    <string name="sound_off">Ses yalnızca telefonda. Açarsan Android ses kaydı izni sorar; mikrofon dinlenmez.</string>
+
     <string name="control_title">Bilgisayardan kontrol</string>
     <string name="control_on">Bağlı bilgisayar fare ve klavyeyle telefonu kullanabilir.</string>
     <string name="control_off">Bilgisayar yalnızca ekranı görür, dokunamaz.</string>

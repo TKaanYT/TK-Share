@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use std::time::{Duration, Instant};
 
 const HANDSHAKE: Duration = Duration::from_secs(6);
-const PING_EVERY: Duration = Duration::from_millis(1500);
+/// Often, so the phone's Wi-Fi has no time to doze off and hold packets back.
+const PING_EVERY: Duration = Duration::from_millis(100);
 const SILENCE: Duration = Duration::from_secs(6);
 
 pub struct Config {
@@ -138,7 +139,7 @@ impl Session {
         let started = Instant::now();
         let mut tcp = reach(&c.address)?;
         tcp.set_nodelay(true)?;
-        tcp.set_read_timeout(Some(Duration::from_millis(250)))?;
+        tcp.set_read_timeout(Some(Duration::from_millis(50)))?;
         tcp.set_write_timeout(Some(Duration::from_secs(5)))?;
         let mut link = Link { tls, tcp: tcp.try_clone()?, seal: None };
         link.flush()?;

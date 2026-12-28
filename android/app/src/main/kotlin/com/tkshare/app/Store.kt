@@ -90,6 +90,10 @@ class Store(context: Context) {
         get() = prefs.getBoolean("control", true)
         set(v) = prefs.edit().putBoolean("control", v).apply()
 
+    var shareSound: Boolean
+        get() = prefs.getBoolean("sound", true)
+        set(v) = prefs.edit().putBoolean("sound", v).apply()
+
     /** Newest first: "startMillis|address". */
     val history: List<Pair<Long, String>>
         get() = prefs.getString("history", "")!!.lines().filter { '|' in it }

@@ -7,8 +7,8 @@ use std::{env, fs, path::PathBuf, process::Command};
 const RC: &str = r#"#pragma code_page(65001)
 1 ICON "icon.ico"
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION 1,1,0,0
+PRODUCTVERSION 1,1,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -16,7 +16,7 @@ BEGIN
     BEGIN
       VALUE "ProductName", "TK Share"
       VALUE "FileDescription", "TK Share"
-      VALUE "FileVersion", "1.0.0"
+      VALUE "FileVersion", "1.1.0"
     END
   END
   BLOCK "VarFileInfo"

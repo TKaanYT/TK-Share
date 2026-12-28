@@ -39,10 +39,10 @@
 
 İndirilen uygulama yalnızca ekranı gösterir. Dokunmak ve yazmak için Android'in Erişilebilirlik hizmeti gerekir. Bu yüzden o bölüm ayrıdır ve bir kez, kendin eklersin. Android 11 veya üstü gerekir.
 
-1. Bağlıyken bilgisayardaki pencerenin altında **Kur**'a bas.
+1. Kontrolü olmayan bir telefon ilk kez bağlanınca kurulum sayfası kendiliğinden açılır. Sonradan pencerenin altındaki **Kur**'a da basabilirsin.
 2. Telefonda **Geliştirici seçenekleri → Kablosuz hata ayıklama → Eşleme kodu ile cihaz eşle**'yi aç.
-3. Çıkan 6 haneli kodu bilgisayara yaz. TK Share kontrollü sürümü kurar ve kablosuz hata ayıklamayı yeniden kapatır.
-4. Telefondaki uygulamada **Kontrol iznini aç**'a dokun ve TK Share'i aç. Sonra paylaşımı yeniden başlat.
+3. Çıkan 6 haneli kodu bilgisayara yaz. Bununla bu bilgisayarın telefonu kullanmasına izin verirsin: TK Share kontrollü sürümü kurar, Erişilebilirlik iznini açar ve kablosuz hata ayıklamayı yeniden kapatır.
+4. Paylaşımı yeniden başlat. Bundan sonra kontrol her bağlantıda açık olur. İstediğin zaman telefondaki uygulamadan kapatabilirsin.
 
 Bunu ev ağında yap. `Kontrol eklentisi` klasörü `TK Share.exe` dosyasının yanında kalmalı.
 
@@ -69,7 +69,7 @@ Bu kişisel bir projedir, bağımsız bir güvenlik denetiminden geçmedi. Bir s
 ## Bilmen gerekenler
 
 - Banka uygulamaları ve Netflix siyah görünür. Bu, Android'in korumasıdır ve öyle kalır.
-- Ses telefonda kalır.
+- Müzik, video ve oyun sesi bilgisayarda da çalar. Aramalar ve buna izin vermeyen uygulamalar hariçtir, telefon da çalmaya devam eder. Android bunun için ses kaydı izni ister; mikrofon hiç kullanılmaz.
 - Yeni Android sürümleri, telefonu kilitleyince paylaşımı bitirir.
 - Bazı modemler ve misafir ağları cihazları birbirinden ayırır. Telefon bulunamazsa bilgisayarda **Telefon bulunamıyor mu?** bölümüne telefonda yazan adresi gir.
 

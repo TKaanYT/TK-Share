@@ -6,7 +6,9 @@ use windows::Win32::Security::Cryptography::*;
 use windows::core::{Result, w};
 
 #[derive(Clone)]
-pub struct Phone { pub name: String, pub host: Option<Ipv4Addr>, pub fp: Key, pub secret: Key }
+pub struct Phone { pub name: String, pub host: Option<Ipv4Addr>, pub fp: Key, pub secret: Key, pub muted: bool,
+    /// The owner said no to adding control; it is not offered by itself again.
+    pub declined: bool }
 
 /// Keys on disk, encrypted by Windows for this user account (DPAPI).
 pub struct Store { path: PathBuf, pub identity: Identity, pub phone: Option<Phone> }
@@ -25,7 +27,7 @@ impl Store {
     pub fn save(&self) -> Result<()> {
         let mut fields = vec![B64.encode(&self.identity.cert), B64.encode(&self.identity.key)];
         if let Some(p) = &self.phone {
-            fields.extend([B64.encode(p.secret), B64.encode(p.fp), B64.encode(&p.name), p.host.map(|h| h.to_string()).unwrap_or_default()]);
+            fields.extend([B64.encode(p.secret), B64.encode(p.fp), B64.encode(&p.name), p.host.map(|h| h.to_string()).unwrap_or_default(), (p.muted as u8).to_string(), (p.declined as u8).to_string()]);
         }
         let sealed = crypt(fields.join("\n").as_bytes(), true)?;
         let new = self.path.with_extension("new");
@@ -44,7 +46,7 @@ fn decode(b: &[u8]) -> Option<(Identity, Option<Phone>)> {
     tkshare::identity::fingerprint(&identity.cert)?;
     let phone = (|| Some(Phone {
         secret: raw(2)?.try_into().ok()?, fp: raw(3)?.try_into().ok()?,
-        name: String::from_utf8(raw(4)?).ok()?, host: f.get(5)?.parse().ok(),
+        name: String::from_utf8(raw(4)?).ok()?, host: f.get(5)?.parse().ok(), muted: f.get(6) == Some(&"1"), declined: f.get(7) == Some(&"1"),
     }))();
     Some((identity, phone))
 }

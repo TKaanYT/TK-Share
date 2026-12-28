@@ -41,10 +41,10 @@ You need a 64-bit Windows 11 PC and a phone with Android 10 or newer, on the sam
 
 The downloaded app can only show the screen. Touching and typing need Android's accessibility service, so that part is separate and you add it yourself, once. It needs Android 11 or newer.
 
-1. While connected, press **Kur** at the bottom of the PC window.
+1. The setup page opens by itself the first time a phone without control connects. Later you can press **Kur** at the bottom of the PC window.
 2. On the phone, open **Developer options → Wireless debugging → Pair device with pairing code**.
-3. Type the 6-digit code on the PC. TK Share installs the control version and switches wireless debugging off again.
-4. In the phone app, tap **Kontrol iznini aç** and turn TK Share on. Then start sharing again.
+3. Type the 6-digit code on the PC. By doing so you allow this PC to use the phone: TK Share installs the control version, turns on its accessibility permission and switches wireless debugging off again.
+4. Start sharing again. From now on control is on at every connection. You can switch it off in the phone app at any time.
 
 Do this on your home network. Keep the `Kontrol eklentisi` folder next to `TK Share.exe`.
 
@@ -71,7 +71,7 @@ This is a personal project and has had no independent security audit. If you fin
 ## Good to know
 
 - Banking apps and Netflix show a black picture. That is Android's protection and stays as it is.
-- Sound stays on the phone.
+- The PC plays music, video and game sound. Android leaves out calls and apps that forbid it, and the phone keeps playing too. Android asks for the audio recording permission for this; the microphone is never used.
 - Newer Android versions end sharing when you lock the phone.
 - Some routers and guest networks keep devices apart. If the phone is not found, type the address it shows under **Telefon bulunamıyor mu?** on the PC.
 

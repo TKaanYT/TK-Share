@@ -12,7 +12,6 @@ import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.Timer
-import java.util.concurrent.LinkedBlockingDeque
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
@@ -186,21 +185,27 @@ class Session(
     private val sealer: RecordCipher,
     val address: InetAddress,
 ) {
-    private val queue = LinkedBlockingDeque<Message>()
+    private class Waiting(val message: Message, val since: Long)
+    private val lock = Object()
+    /** Everything but video leaves first: sound, answers and state are small and must not wait behind pictures. */
+    private val urgent = ArrayDeque<Message>()
+    private val video = ArrayDeque<Waiting>()
+    /** When the picture being written right now was handed over; 0 = none. */
+    private var writing = 0L
     @Volatile private var closed = false
     /** Nothing can be shown until the next full picture. */
     @Volatile var waitForKey = true
         private set
 
-    /** Asked for when frames were dropped, so the encoder can restart cleanly at a lower rate. */
-    @Volatile var onCongested: (() -> Unit)? = null
+    /** Wi-Fi is slower than the pictures. True: so far behind that pictures were dropped and a full one is needed. */
+    @Volatile var onCongested: ((lost: Boolean) -> Unit)? = null
 
     init {
-        thread(name = "send", isDaemon = true) {
+        thread(name = "send", isDaemon = true, priority = Thread.MAX_PRIORITY) {
             try {
                 val out = socket.outputStream
                 while (true) {
-                    val m = queue.take()
+                    val m = next()
                     out.write(sealer.seal(m.type, m.body))
                     if (m.type == Protocol.BYE) break
                 }
@@ -210,45 +215,77 @@ class Session(
         }
     }
 
+    private fun next(): Message = synchronized(lock) {
+        writing = 0
+        while (urgent.isEmpty() && video.isEmpty()) lock.wait()
+        urgent.removeFirstOrNull() ?: video.removeFirst().let { writing = it.since; it.message }
+    }
+
     fun read(): Message {
         val n = input.readInt()
         if (n < 17 || n > Protocol.MAX_FROM_PC) throw java.io.IOException("bad length")
         return opener.open(ByteArray(n).also(input::readFully))
     }
 
-    fun send(type: Int, body: ByteArray = ByteArray(0)) { if (!closed) queue.put(Message(type, body)) }
-
-    /** Live video: when Wi-Fi falls behind, drop until the next full picture instead of lagging. */
-    @Synchronized
-    fun sendFrame(key: Boolean, body: ByteArray) {
-        if (closed) return
-        if (key) waitForKey = false
-        if (waitForKey) return
-        if (queue.size > MAX_QUEUED && !key) {
-            queue.removeIf { it.type == Protocol.VIDEO_FRAME }
-            waitForKey = true
-            onCongested?.invoke()
-            return
-        }
-        queue.put(Message(Protocol.VIDEO_FRAME, body))
+    fun send(type: Int, body: ByteArray = ByteArray(0)) = synchronized(lock) {
+        if (!closed) { urgent.addLast(Message(type, body)); lock.notifyAll() }
     }
+
+    /** Sound that could not leave in time is worthless; dropping it keeps the rest on time. */
+    fun sendSound(body: ByteArray) = synchronized(lock) {
+        if (urgent.count { it.type == Protocol.SOUND_FRAME } < MAX_SOUND) send(Protocol.SOUND_FRAME, body)
+    }
+
+    /** Stays in line with the pictures it describes. */
+    fun sendVideoConfig(body: ByteArray) = synchronized(lock) {
+        if (!closed) { video.addLast(Waiting(Message(Protocol.VIDEO_CONFIG, body), now())); lock.notifyAll() }
+    }
+
+    /**
+     * Live video. A short Wi-Fi hiccup is waited out: the computer catches up faster than the pictures were made,
+     * while dropping them would freeze the picture until the encoder delivers a full one.
+     */
+    fun sendFrame(key: Boolean, body: ByteArray) {
+        var news: Boolean? = null
+        synchronized(lock) {
+            if (closed) return
+            if (key) waitForKey = false
+            if (waitForKey) return
+            val oldest = if (writing != 0L) writing else video.firstOrNull()?.since
+            val late = if (oldest == null) 0 else now() - oldest
+            if (late > LATE_MS) news = false
+            if (late > LOST_MS) {
+                dropFrames()
+                if (!key) { waitForKey = true; news = true }
+            }
+            if (!waitForKey) { video.addLast(Waiting(Message(Protocol.VIDEO_FRAME, body), now())); lock.notifyAll() }
+        }
+        news?.let { onCongested?.invoke(it) }
+    }
+
+    private fun now() = System.nanoTime() / 1_000_000
+    private fun dropFrames() { video.removeAll { it.message.type == Protocol.VIDEO_FRAME } }
 
     /** The PC lost track: what follows is useless to it until a full picture. */
-    @Synchronized
-    fun restartVideo() { waitForKey = true }
+    fun restartVideo() = synchronized(lock) { waitForKey = true; dropFrames() }
 
-    fun bye() {
-        queue.removeIf { it.type == Protocol.VIDEO_FRAME }
-        send(Protocol.BYE)
-    }
+    fun bye() = synchronized(lock) { dropFrames(); send(Protocol.BYE) }
 
     fun close() {
-        closed = true
         // Closing TLS may block on a dead link, so never do it on the caller's thread.
         thread(isDaemon = true) { runCatching { socket.close() } }
-        queue.clear()
-        queue.put(Message(Protocol.BYE, ByteArray(0))) // wakes the sender so its thread ends
+        synchronized(lock) {
+            closed = true
+            video.clear()
+            urgent.clear()
+            urgent.addLast(Message(Protocol.BYE, ByteArray(0))) // wakes the sender so its thread ends
+            lock.notifyAll()
+        }
     }
 
-    private companion object { const val MAX_QUEUED = 8 }
+    private companion object {
+        const val LATE_MS = 150
+        const val LOST_MS = 1200
+        const val MAX_SOUND = 25 // half a second
+    }
 }

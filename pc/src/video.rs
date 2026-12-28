@@ -1,5 +1,7 @@
 //! H.264 from the phone to the window, decoded and drawn by the graphics card.
 use std::mem::ManuallyDrop;
+use std::time::{Duration, Instant};
+use tkshare::live::Pace;
 use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}, mpsc};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D::*;
@@ -17,21 +19,24 @@ pub fn fit(w: u32, h: u32, cw: i32, ch: i32) -> (i32, i32, i32, i32) {
     ((cw - pw) / 2, (ch - ph) / 2, pw.max(1), ph.max(1))
 }
 
-enum Job { Config(Vec<u8>), Frame(Vec<u8>), Redraw }
+enum Job { Config(Vec<u8>), Frame(Vec<u8>, Instant), Redraw }
+
+/// Decoding is many times faster than the phone makes pictures, so a burst after a Wi-Fi hiccup is caught up with.
+const MOST_WAITING: usize = 150;
 
 /// Handle to the video thread; dropping it ends the thread and frees the graphics memory.
 #[derive(Clone)]
 pub struct Screen { jobs: mpsc::Sender<Job>, waiting: Arc<AtomicUsize>, skipping: Arc<AtomicBool> }
 
 impl Screen {
-    pub fn start(hwnd: HWND, want_key: impl Fn() + Send + 'static, failed: impl Fn(String) + Send + 'static) -> Self {
+    pub fn start(hwnd: HWND, want_key: impl Fn() + Send + 'static, report: impl Fn(u32, Duration) + Send + 'static, failed: impl Fn(String) + Send + 'static) -> Self {
         let (tx, rx) = mpsc::channel();
         let waiting = Arc::new(AtomicUsize::new(0));
         let (w, target) = (waiting.clone(), hwnd.0 as isize);
         std::thread::spawn(move || unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let _ = MFStartup(MF_VERSION, MFSTARTUP_LITE);
-            if let Err(e) = serve(HWND(target as _), rx, &w, &want_key) { failed(e.message()) }
+            if let Err(e) = serve(HWND(target as _), rx, &w, &want_key, &report) { failed(e.message()) }
             let _ = MFShutdown();
             CoUninitialize();
         });
@@ -46,18 +51,22 @@ impl Screen {
         if body.len() < 10 { return true }
         if body[0] == 1 { self.skipping.store(false, Ordering::Relaxed) }
         else if self.skipping.load(Ordering::Relaxed) { return true }
-        else if self.waiting.load(Ordering::Relaxed) > 10 { self.skipping.store(true, Ordering::Relaxed); return false }
+        else if self.waiting.load(Ordering::Relaxed) > MOST_WAITING { self.skipping.store(true, Ordering::Relaxed); return false }
         self.waiting.fetch_add(1, Ordering::Relaxed);
-        let _ = self.jobs.send(Job::Frame(body));
+        let _ = self.jobs.send(Job::Frame(body, Instant::now()));
         true
     }
 }
 
-unsafe fn serve(hwnd: HWND, jobs: mpsc::Receiver<Job>, waiting: &AtomicUsize, want_key: &impl Fn()) -> Result<()> { unsafe {
+unsafe fn serve(hwnd: HWND, jobs: mpsc::Receiver<Job>, waiting: &AtomicUsize, want_key: &impl Fn(), report: &impl Fn(u32, Duration)) -> Result<()> { unsafe {
     let mut gpu = Gpu::new(hwnd)?;
     let mut decoder: Option<Decoder> = None;
     let mut csd = Vec::new();
     let mut errors = 0;
+    let start = Instant::now();
+    let ms = |t: Instant| t.duration_since(start).as_secs_f64() * 1000.0;
+    let mut pace = Pace::default();
+    let (mut told, mut last, mut shown, mut longest) = (start, start, 0, Duration::ZERO);
     for job in jobs {
         match job {
             Job::Config(b) if b.len() > 4 => {
@@ -68,17 +77,29 @@ unsafe fn serve(hwnd: HWND, jobs: mpsc::Receiver<Job>, waiting: &AtomicUsize, wa
             }
             Job::Config(_) => {}
             Job::Redraw => gpu.present()?,
-            Job::Frame(b) => {
+            Job::Frame(b, came) => {
                 waiting.fetch_sub(1, Ordering::Relaxed);
                 let Some(d) = &mut decoder else { continue };
                 let pts = i64::from_be_bytes(b[1..9].try_into().unwrap());
+                // A picture that waited in line is late already; one that came early is held back.
+                if waiting.load(Ordering::Relaxed) < 3 { std::thread::sleep(pace.hold(pts as f64 / 1000.0, ms(came), ms(Instant::now()))) }
+                else { pace.hold(pts as f64 / 1000.0, ms(came), ms(came)); }
                 let head: &[u8] = if b[0] == 1 { &csd } else { &[] };
                 match d.decode(&[head, &b[9..]], pts * 10) {
                     Ok(Some(picture)) => {
                         errors = 0;
                         gpu.last = Some(picture);
                         // More pictures are already here: show only the newest.
-                        if waiting.load(Ordering::Relaxed) < 2 { gpu.present()? }
+                        if waiting.load(Ordering::Relaxed) < 2 {
+                            gpu.present()?;
+                            shown += 1;
+                            longest = longest.max(last.elapsed());
+                            last = Instant::now();
+                        }
+                        if told.elapsed() > Duration::from_secs(1) {
+                            report(shown, longest);
+                            (told, shown, longest) = (Instant::now(), 0, Duration::ZERO);
+                        }
                     }
                     Ok(None) => {}
                     Err(e) => {
