@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="control_service">TK Share: uzaktan kontrol</string>
+    <string name="control_service_description">Eşleştirdiğin bilgisayarın faresini ve klavyesini dokunma ve yazmaya çevirir. Yalnızca sen paylaşımı başlattığında çalışır.</string>
+</resources>

@@ -1,0 +1,14 @@
+# builds
+pc/target/
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+# local settings and keys
+pc/.cargo/config.toml
+android/local.properties
+*.jks
+*.keystore
+signing.properties
+.idea/
+*.iml

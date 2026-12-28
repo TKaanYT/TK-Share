@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TK Share</string>
+    <string name="cancel">Vazgeç</string>
+
+    <string name="state_connected">Bağlı</string>
+    <string name="state_waiting">Bilgisayar bekleniyor</string>
+    <string name="state_ready">Hazır</string>
+    <string name="state_unpaired">Eşleşme yok</string>
+    <string name="unpaired_title">Bilgisayarını eşleştir</string>
+    <string name="unpaired_text">Bunu bir kez yapman yeterli.</string>
+    <string name="step_1">Telefon ve bilgisayar aynı Wi-Fi ağında olsun.</string>
+    <string name="step_2">Bilgisayarda TK Share\'i aç.</string>
+    <string name="step_3">Ekrandaki QR kodu bu telefonla tara.</string>
+    <string name="waiting_text">Bilgisayardaki programı aç, kendiliğinden bağlanacak. Yalnızca bu bilgisayar bağlanabilir.</string>
+    <string name="fact_address">Bilgisayarın adresi</string>
+    <string name="fact_own_address">Bu telefonun adresi</string>
+    <string name="fact_time">Süre</string>
+    <string name="fact_code">Güvenlik kodu</string>
+    <string name="rejected">%1$d yabancı bağlantı denemesi engellendi</string>
+
+    <string name="scan">QR kodu tara</string>
+    <string name="scan_again">Tekrar tara</string>
+    <string name="scan_prompt">Bilgisayardaki QR kodu çerçeveye al</string>
+    <string name="start">Paylaşımı başlat</string>
+    <string name="stop">Paylaşımı durdur</string>
+    <string name="pair_other">Başka bilgisayar</string>
+    <string name="forget">Bilgisayarı unut</string>
+    <string name="forget_title">%1$s unutulsun mu?</string>
+    <string name="forget_text">Bu bilgisayar bir daha bağlanamaz. Yeniden kullanmak için QR kodu tekrar taraman gerekir.</string>
+    <string name="accept_title">%1$s ile eşleş</string>
+    <string name="accept_text">Bu bilgisayar, sen paylaşımı başlattığında ekranını görebilecek. Yalnızca kendi bilgisayarını onayla.</string>
+    <string name="accept_replace_text">Bu bilgisayar, sen paylaşımı başlattığında ekranını görebilecek. %1$s artık bağlanamayacak.</string>
+    <string name="accept">Eşleştir</string>
+    <string name="bad_code_title">Bu kod bize ait değil</string>
+    <string name="bad_code_text">Bilgisayardaki TK Share penceresinde görünen QR kodu tara.</string>
+
+    <string name="control_title">Bilgisayardan kontrol</string>
+    <string name="control_on">Bağlı bilgisayar fare ve klavyeyle telefonu kullanabilir.</string>
+    <string name="control_off">Bilgisayar yalnızca ekranı görür, dokunamaz.</string>
+    <string name="control_needs_service">Bilgisayar şu an yalnızca ekranı görür. Dokunabilmesi için Erişilebilirlik ayarında TK Share\'i aç.</string>
+    <string name="control_missing">Bilgisayar şu an yalnızca ekranı görür, dokunamaz.</string>
+    <string name="control_missing_how">Dokunmak ve yazmak da istersen: bağlıyken bilgisayardaki pencerenin altında \"Kur\"a bas. İzni bu telefondan, çıkan kodla sen verirsin.</string>
+    <string name="control_open">Kontrol iznini aç</string>
+    <string name="control_restricted">Ayar gri mi? Uygulama bilgisini aç, sağ üstteki üç noktadan \"Kısıtlanmış ayarlara izin ver\"i seç.</string>
+    <string name="control_app_info">Uygulama bilgisini aç</string>
+
+    <string name="history_title">Son bağlantılar</string>
+
+    <string name="channel_ongoing">Ekran paylaşımı</string>
+    <string name="channel_alert">Bağlantı uyarıları</string>
+    <string name="note_waiting">%1$s bekleniyor</string>
+    <string name="note_waiting_detail">Ekran henüz gönderilmiyor</string>
+    <string name="note_connected">%1$s bağlandı, ekranını görüyor</string>
+    <string name="stopped_idle">10 dakika bağlanan olmadı, paylaşım kapatıldı.</string>
+    <string name="stopped_system">Android paylaşımı sonlandırdı. Ekran kilitlenince bu olur.</string>
+    <string name="stopped_encoder">Bu telefonun video kodlayıcısı başlatılamadı.</string>
+</resources>
